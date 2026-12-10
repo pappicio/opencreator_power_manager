@@ -1,0 +1,291 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenCreator Power Manager</title><style>
+:root{color-scheme:dark;--bg:#11151b;--panel:#1b222c;--line:#303b49;--muted:#aab5c2;--accent:#69a9ff;--bad:#ff7777}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf2f7;font:14px/1.5 system-ui,Segoe UI,sans-serif}.wrap{max-width:1100px;margin:26px auto;padding:0 16px}.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.head h1{font-size:23px;margin:0}.muted{color:var(--muted)}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:17px;margin:14px 0}.card h2{font-size:16px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.field label{display:block;color:#c7d0da;margin:8px 0 4px}.field input,.field select,.field textarea{width:100%;background:#10161d;color:#fff;border:1px solid #3a4655;border-radius:7px;padding:9px;font:inherit}.check{display:flex;align-items:center;gap:7px;margin:8px 0}.check input{width:auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button{border:0;border-radius:7px;padding:9px 14px;background:var(--accent);color:#081321;font-weight:650;cursor:pointer;margin:6px 5px 0 0}button.secondary{background:#364454;color:#fff}button.danger{background:#a63d47;color:#fff}.device-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.device-head h2{margin:0}.status{padding:9px;border:1px solid var(--line);border-radius:8px;margin:8px 0;white-space:pre-wrap}.pill{display:inline-block;padding:3px 8px;border-radius:20px;background:#303d4b;color:#d9e7f5}.msg{white-space:pre-wrap;margin:8px 0}.small{font-size:12px}.device{border-left:3px solid #456b96}.hidden{display:none}@media(max-width:700px){.grid{grid-template-columns:1fr}.head{align-items:flex-start;flex-direction:column}}
+.discovered-select{font-size:16px!important}</style></head><body><main class="wrap"><header class="head"><div><h1>OpenCreator Power Manager</h1><div class="muted">Independent device automation · coordinated ON/OFF execution · energy tracking</div></div><span class="pill" id="sbc">Checking SBC…</span></header>
+<section class="card"><div class="device-head"><h2>Saved devices</h2><button onclick="addDevice()">+ Add device</button></div><div class="field"><label for="device_select">Select device</label><select id="device_select" onchange="selectDevice(this.value)"></select></div><p class="muted small">Each device has independent settings, automation, OFF protection, thresholds, delays and manual controls. All requested ON actions are executed before any OFF action.</p><div id="devices"></div><div class="row"><button onclick="saveDevice()">Save device</button><button class="secondary" onclick="refreshStatus()">Refresh status</button></div><div id="globalmsg" class="msg"></div><div id="soc_node" class="status small">SOC: discovering name and IP…</div><div id="printer" class="status">Moonraker status: checking…</div></section>
+<section class="card" id="trig_card"><div class="device-head"><h2>Triggers</h2><button onclick="addTrigger()">+ Add trigger</button></div><p class="muted small">Run an ON/OFF action on a saved device when a macro is called or when the printer changes state. For macro triggers the plugin adds one harmless line (<code>{action_respond_info("OCPM:…")}</code>) to that macro in your .cfg files, on the SOC and on the SBC if present, and removes it when you delete the trigger or the device. Klipper restarts after a change (after the print if one is running); a backup <code>.ocpm.bak</code> is kept.</p><div id="triggers"></div><div class="row"><button onclick="saveTriggers()">Save triggers</button></div><div id="trigmsg" class="msg"></div></section>
+</main><script>
+const defs={
+ tasmota:{title:'Tasmota / Sonoff (HTTP)',fields:[
+  ['address','Device address / hostname','text'],
+  ['password','HTTP password (optional)','password'],
+  ['output_id','Relay / output ID','number']
+ ]},
+ shelly:{title:'Shelly Gen1 (HTTP)',fields:[
+  ['address','Device address','text'],
+  ['user','HTTP username (default: admin)','text'],
+  ['password','HTTP password (optional)','password'],
+  ['output_id','Relay / output ID','number'],
+  ['poll_interval','Polling interval (seconds)','number']
+ ]},
+ esphome:{title:'ESPHome (web_server HTTP)',fields:[
+  ['address','ESPHome device address','text'],
+  ['entity_id','Switch object ID','text'],
+  ['auth_type','HTTP authentication',['none','basic','digest']],
+  ['username','Web server username (optional)','text'],
+  ['password','Web server password (optional)','password'],
+  ['on_url','ON URL (optional)','text'],
+  ['off_url','OFF URL (optional)','text'],
+  ['status_url','Status URL (optional)','text'],
+  ['request_template','Request template (optional)','textarea'],
+  ['response_template','Response template','textarea'],
+  ['poll_interval','Polling interval','number']
+ ]},
+ shelly_http:{title:'Shelly Gen2 / Gen3 (HTTP RPC)',fields:[
+  ['address','Device address','text'],
+  ['auth_type','HTTP authentication',['none','digest']],
+  ['user','Username (normally admin)','text'],
+  ['password','Device password (optional)','password'],
+  ['output_id','Switch ID','number'],
+  ['on_url','ON URL','text'],
+  ['off_url','OFF URL','text'],
+  ['status_url','Status URL','text'],
+  ['response_template','Response template','textarea']
+ ]},
+ homeassistant:{title:'Home Assistant (Tapo, Meross, Matter, Zigbee, Hue, SmartThings)',fields:[
+  ['address','HA host / IP','text'],
+  ['protocol','Protocol (http/https)','text'],
+  ['port','Port','number'],
+  ['device','Entity ID','text'],
+  ['token','Long-lived access token','password'],
+  ['domain','Entity domain','text'],
+  ['poll_interval','Polling interval','number']
+ ]},
+ mqtt:{title:'MQTT (Zigbee2MQTT, Tasmota MQTT, any broker · no TLS)',fields:[
+  ['broker','MQTT broker address','text'],
+  ['port','Broker port (default 1883)','number'],
+  ['username','Username (optional)','text'],
+  ['password','Password (optional)','password'],
+  ['command_topic','Command topic','text'],
+  ['payload_on','ON payload (e.g. ON or {"state":"ON"})','text'],
+  ['payload_off','OFF payload (e.g. OFF or {"state":"OFF"})','text'],
+  ['state_topic','State topic (optional)','text'],
+  ['state_on','Value meaning ON (default ON)','text'],
+  ['retain','Retain command',['false','true']]
+ ]},
+ tplink_smartplug:{title:'TP-Link Kasa (local protocol, older firmware)',fields:[
+  ['address','Device address','text'],
+  ['port','Port (default 9999)','number'],
+  ['output_id','Child outlet ID (HS300 only, optional)','text']
+ ]},
+ zigbee2mqtt:{title:'Zigbee2MQTT (through MQTT broker)',fields:[
+  ['broker','MQTT broker address','text'],['port','Port (default 1883)','number'],['username','Username (optional)','text'],['password','Password (optional)','password'],
+  ['base_topic','Base topic (default zigbee2mqtt)','text'],['friendly_name','Device friendly name','text']
+ ]},
+ openhab:{title:'openHAB (REST)',fields:[
+  ['address','openHAB address (e.g. 192.168.1.5:8080)','text'],['item','Item name','text'],['token','API token (optional)','password'],['user','Username (optional)','text'],['password','Password (optional)','password']
+ ]},
+ domoticz:{title:'Domoticz (JSON API)',fields:[
+  ['address','Domoticz address (e.g. 192.168.1.5:8080)','text'],['idx','Device idx','number'],['user','Username (optional)','text'],['password','Password (optional)','password']
+ ]},
+ iobroker:{title:'ioBroker (simple-api adapter)',fields:[
+  ['address','simple-api address (e.g. 192.168.1.5:8087)','text'],['object_id','State ID (e.g. sonoff.0.plug.POWER)','text'],['user','Username (optional)','text'],['password','Password (optional)','password']
+ ]},
+ sonoff_diy:{title:'Sonoff DIY mode (local, no cloud)',fields:[
+  ['address','Device address','text'],['port','Port (default 8081)','number'],['device_id','Device ID (optional)','text']
+ ]},
+ wol:{title:'Wake-on-LAN (turns ON only)',fields:[
+  ['mac','MAC address','text'],['broadcast','Broadcast address (default 255.255.255.255)','text'],['port','UDP port (default 9)','number'],
+  ['check_host','Status check: host (optional)','text'],['check_port','Status check: TCP port (default 22)','number']
+ ]},
+ shutdown_host:{title:'Shut down host cleanly via Moonraker (OFF only)',fields:[
+  ['target','Host',['sbc','address']],['address','Host address (only if "address")','text']
+ ]},
+ hue:{title:'Philips Hue bridge',fields:[
+  ['address','Hue bridge address','text'],
+  ['port','Bridge port (default 80)','number'],
+  ['api_key','Hue application key','password'],
+  ['device_id','Light / group ID','text'],
+  ['device_type','Type',['light','group']]
+ ]},
+ smartthings:{title:'Samsung SmartThings (cloud API)',fields:[
+  ['token','Personal access token','password'],
+  ['device','Device ID','text']
+ ]},
+ homeseer:{title:'HomeSeer (JSON API · untested)',fields:[
+  ['address','HomeSeer host','text'],
+  ['device','Device reference','text'],
+  ['user','Username (optional)','text'],
+  ['password','Password (optional)','password']
+ ]},
+ loxonev1:{title:'Loxone (HTTP · untested)',fields:[
+  ['address','Loxone host','text'],
+  ['user','Username','text'],
+  ['password','Password','password'],
+  ['output_id','Virtual output name','text']
+ ]},
+ klipper_macro:{title:'Klipper macros (ON / OFF) through Moonraker API',fields:[
+  ['on_macro','ON macro','macro'],
+  ['off_macro','OFF macro','macro'],
+  ['status_object','Status object (optional), e.g. output_pin relay','text']
+ ]},
+ klipper_device:{title:'Klipper output_pin / fan_generic (through Moonraker API)',fields:[
+  ['object_name','Klipper object, e.g. output_pin relay','text']
+ ]},
+ moonraker_device:{title:'Existing Moonraker power device (GPIO, RF, USB hub...)',fields:[
+  ['device_name','Name of a [power ...] device you already defined','text']
+ ]},
+ wled:{title:'WLED (virtual device · HTTP JSON API)',fields:[
+  ['address','WLED device address / hostname','text'],
+  ['on_url','ON URL (optional)','text'],
+  ['off_url','OFF URL (optional)','text'],
+  ['status_url','Status URL (optional)','text']
+ ]},
+ http:{title:'Generic HTTP / Webhook',fields:[
+  ['on_url','ON URL','text'],
+  ['off_url','OFF URL','text'],
+  ['status_url','Status URL','text'],
+  ['auth_type','HTTP authentication',['none','basic','digest','bearer']],
+  ['username','HTTP username (optional)','text'],
+  ['password','HTTP password (optional)','password'],
+  ['token','Bearer token (optional)','password'],
+  ['request_template','Request template','textarea'],
+  ['response_template','Response template','textarea'],
+  ['poll_interval','Polling interval','number']
+ ]},
+};
+let devices=[],savedDevices=[],selectedIndex=0,dirty=false;const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let macroPromise=null;function loadMacros(){if(!macroPromise){macroPromise=api('/api/macros').then(r=>r.macros||[]);macroPromise.catch(()=>{macroPromise=null})}return macroPromise}
+async function api(url,data){let r=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});let j=await r.json();if(!r.ok||j.ok===false)throw Error(j.error||'Request failed');return j}
+function blankDevice(){let id='device_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6);return {id,enabled:false,name:id,label:'New device',device_type:'tasmota',params:{},automation_mode:'manual',startup_action:'none',print_start_action:'none',print_finished_action:'none',print_start_hotend_threshold:0,print_start_bed_threshold:0,print_finished_hotend_threshold:0,print_finished_bed_threshold:0,print_finished_delay_seconds:60,protect_off:true,hotend_threshold:50,bed_threshold:45,use_bed:false,delay_seconds:60,energy_enabled:false,price_kwh:.3,currency:'EUR'}}
+function render(){
+const root=$('devices');
+root.innerHTML='';
+const sel=$('device_select');
+sel.innerHTML=devices.map((d,i)=>`<option value="${esc(d.id)}" ${i===selectedIndex?'selected':''}>${esc(d.label||d.name||'Device')} — ${esc(d.name||'')}</option>`).join('');
+if(!devices.length){root.innerHTML='<p class="muted">No devices configured. Press Add device to create one.</p>';return}
+const i=selectedIndex;
+const d=devices[i];
+if(!d)return;
+{
+const card=document.createElement('section');card.className='card device';card.dataset.index=i;card.innerHTML=`<div class="device-head"><h2>${esc(d.label||d.name||'Device')} <span class="pill">${esc(d.name)}</span></h2><label class="check"><input data-k="enabled" type="checkbox" ${d.enabled?'checked':''}> Enabled</label></div>
+<div class="grid"><div class="field"><label>Device name</label><input data-k="name" value="${esc(d.name)}"></div><div class="field"><label>Display label</label><input data-k="label" value="${esc(d.label)}"></div><div class="field"><label>Protocol / device type</label><select data-k="device_type">${Object.keys(defs).map(k=>`<option value="${k}" ${d.device_type===k?'selected':''}>${esc(defs[k].title)}</option>`).join('')}</select></div><div class="field"><label>At startup (careful: OFF on the plug that powers this printer switches it off after every boot)</label><select data-k="startup_action"><option value="none" ${d.startup_action==='none'?'selected':''}>No action</option><option value="on" ${d.startup_action==='on'?'selected':''}>Turn ON</option><option value="off" ${d.startup_action==='off'?'selected':''}>Turn OFF</option></select></div><div class="field"><label>When print starts</label><select data-k="print_start_action"><option value="none" ${d.print_start_action==='none'?'selected':''}>No action</option><option value="on" ${d.print_start_action==='on'?'selected':''}>Turn ON</option><option value="off" ${d.print_start_action==='off'?'selected':''}>Turn OFF</option></select></div><div class="field"><label>When print finishes</label><select data-k="print_finished_action"><option value="none" ${d.print_finished_action==='none'?'selected':''}>No action</option><option value="on" ${d.print_finished_action==='on'?'selected':''}>Turn ON</option><option value="off" ${d.print_finished_action==='off'?'selected':''}>Turn OFF</option></select></div></div>
+<div class="grid">
+<div class="field"><label>Print start · Hotend minimum temperature (°C, 0 = disabled)</label><input data-k="print_start_hotend_threshold" type="number" min="0" max="350" value="${esc(d.print_start_hotend_threshold??0)}"></div>
+<div class="field"><label>Print start · Bed minimum temperature (°C, 0 = disabled)</label><input data-k="print_start_bed_threshold" type="number" min="0" max="150" value="${esc(d.print_start_bed_threshold??0)}"></div>
+<div class="field"><label>Print finished · Hotend maximum temperature (°C, 0 = disabled)</label><input data-k="print_finished_hotend_threshold" type="number" min="0" max="350" value="${esc(d.print_finished_hotend_threshold??0)}"></div>
+<div class="field"><label>Print finished · Bed maximum temperature (°C, 0 = disabled)</label><input data-k="print_finished_bed_threshold" type="number" min="0" max="150" value="${esc(d.print_finished_bed_threshold??0)}"></div>
+<div class="field"><label>Print finished · Cooldown delay (seconds)</label><input data-k="print_finished_delay_seconds" type="number" min="0" value="${esc(d.print_finished_delay_seconds??60)}"></div>
+</div><div class="grid" data-params></div><div class="grid"><div class="field"><label>All detected hotends maximum temperature (°C)</label><input data-k="hotend_threshold" type="number" min="0" max="350" value="${esc(d.hotend_threshold)}"></div><div class="field"><label>Bed maximum temperature (°C)</label><input data-k="bed_threshold" type="number" min="0" max="150" value="${esc(d.bed_threshold)}"></div><div class="field"><label>Cooldown delay (seconds)</label><input data-k="delay_seconds" type="number" min="0" value="${esc(d.delay_seconds)}"></div><div class="field"><label>Energy price per kWh</label><input data-k="price_kwh" type="number" min="0" step="0.001" value="${esc(d.price_kwh)}"></div></div>
+<div class="row"><label class="check"><input data-k="protect_off" type="checkbox" ${d.protect_off!==false?'checked':''}> Protect OFF while printing or heaters are hot</label><label class="check"><input data-k="use_bed" type="checkbox" ${d.use_bed?'checked':''}> Also wait for heated bed</label><label class="check"><input data-k="energy_enabled" type="checkbox" ${d.energy_enabled?'checked':''}> Track energy and cost</label><div class="field"><label>Currency</label><select data-k="currency"><option ${d.currency==='EUR'?'selected':''}>EUR</option><option ${d.currency==='USD'?'selected':''}>USD</option><option ${d.currency==='GBP'?'selected':''}>GBP</option><option ${d.currency==='CHF'?'selected':''}>CHF</option></select></div></div>
+<div class="field"><label>Energy meter URL (optional; cumulative kWh/Wh)</label><input data-p="meter_url" value="${esc(d.params?.meter_url||'')}" placeholder="http://meter/status"></div><div class="grid"><div class="field"><label>Meter JSON path</label><input data-p="meter_json_path" value="${esc(d.params?.meter_json_path||'energy')}"></div><div class="field"><label>Meter unit</label><select data-p="meter_unit"><option ${d.params?.meter_unit!=='Wh'?'selected':''}>kWh</option><option ${d.params?.meter_unit==='Wh'?'selected':''}>Wh</option></select></div><div class="field"><label>Bearer token (optional)</label><input data-p="meter_token" type="password" placeholder="Leave blank to keep saved token"></div><div class="field"><label>Moonraker sensor name</label><input data-p="meter_sensor_name" value="${esc(d.params?.meter_sensor_name||'power_meter')}"></div><div class="field"><label>Moonraker sensor parameter</label><input data-p="meter_parameter" value="${esc(d.params?.meter_parameter||'energy')}"></div></div>
+<div class="row"><button class="secondary" data-action="discover">Discover devices</button><select data-discovered-select class="hidden discovered-select" aria-label="Discovered device"></select><button class="secondary hidden" data-action="apply-discovery">Use selected device</button></div><div class="status small" data-status>Not tested yet.</div><div class="row"><button class="secondary" data-action="test">Test device</button><button data-action="on">Power ON</button><button class="danger" data-action="off">Power OFF</button><button class="danger" data-action="delete">Delete device</button></div>`;
+const params=card.querySelector('[data-params]');
+(defs[d.device_type]?.fields||[]).forEach(field=>{
+let [key,label,type,choices]=field;
+let wrap=document.createElement('div');wrap.className='field';
+let l=document.createElement('label');l.textContent=label;
+let input;
+if(type==='macro'){
+input=document.createElement('select');const cur=d.params?.[key]||'';
+input.append(new Option(cur||'Loading macros…',cur));
+loadMacros().then(list=>{input.textContent='';input.append(new Option('— choose macro —',''));(list.includes(cur)||!cur?list:[cur,...list]).forEach(n=>input.append(new Option(n,n)));input.value=cur}).catch(e=>{input.textContent='';input.append(new Option(cur||'Macros unavailable: '+e.message,cur))});
+}else if(Array.isArray(type)){
+input=document.createElement('select');
+type.forEach(value=>{let option=document.createElement('option');option.value=value;option.textContent=value.toUpperCase();input.append(option)});
+input.value=d.params?.[key]??type[0];
+}else{
+input=document.createElement(type==='textarea'?'textarea':'input');
+if(type!=='textarea')input.type=type;
+if(input.type==='password'){input.placeholder=d.params?.[key]?'Saved — leave blank to keep':'Enter password';}else{input.value=d.params?.[key]??'';}
+}
+input.dataset.p=key;
+wrap.append(l,input);params.append(wrap);
+});
+card.addEventListener('input',e=>{
+dirty=true;
+let el=e.target;
+if(el.dataset.k==='label'||el.dataset.k==='name'){
+d[el.dataset.k]=el.value;
+let h=card.querySelector('.device-head h2');
+h.childNodes[0].textContent=(d.label||d.name||'Device')+' ';
+let pill=h.querySelector('.pill');
+if(pill)pill.textContent=d.name;
+}
+});
+card.addEventListener('change',e=>{dirty=true;let el=e.target;if(el.dataset.k){d[el.dataset.k]=el.type==='checkbox'?el.checked:el.value;if(el.dataset.k==='device_type'){collectCard(card,d);d.device_type=el.value;d.params={};render()} }});
+card.addEventListener('click',async e=>{let b=e.target.closest('button[data-action]');if(!b)return;collectCard(card,d);let act=b.dataset.action;let msg=card.querySelector('[data-status]');try{if(act==='discover'){msg.textContent='Discovering devices…';let r=await api('/api/discover',{device:d});card._discovered=r.devices||[];let sel=card.querySelector('[data-discovered-select]');sel.innerHTML=card._discovered.map((x,i)=>`<option value="${i}">${esc(x.label)} (${esc(x.id)})</option>`).join('');sel.classList.toggle('hidden',!card._discovered.length);card.querySelector('[data-action="apply-discovery"]').classList.toggle('hidden',!card._discovered.length);msg.textContent=`Found ${card._discovered.length} device(s). Select one and press Use selected device.`;return}if(act==='apply-discovery'){let item=(card._discovered||[])[Number(card.querySelector('[data-discovered-select]').value)];if(!item)throw Error('Select a discovered device');d.params={...(d.params||{}),...(item.params||{})};dirty=true;if(d.device_type==='esphome')d.params.entity_id=item.params.entity_id;msg.textContent='Device parameters filled in. Save and apply to activate.';render();return}if(act==='delete'){
+if(!confirm('Delete only this device?'))return;
+if(savedDevices.some(x=>x.id===d.id)){
+await api('/api/delete',{device_id:d.id});
+savedDevices=savedDevices.filter(x=>x.id!==d.id);
+}
+devices=devices.filter(x=>x.id!==d.id);
+selectedIndex=Math.max(0,Math.min(selectedIndex,devices.length-1));
+dirty=false;render();$('globalmsg').textContent='Device deleted.';return
+}if(act==='test'){let r=await api('/api/test',{device_id:d.id,device:d});msg.textContent=JSON.stringify(r,null,2);return}let r=await api('/api/action',{device_id:d.id,device:d,action:act});msg.textContent='Direct device power '+r.action+' command sent.'}catch(err){msg.textContent=err.message}});
+root.append(card);
+}
+}
+function collectCard(card,d){card.querySelectorAll('[data-k]').forEach(x=>{d[x.dataset.k]=x.type==='checkbox'?x.checked:x.value});d.params=d.params||{};card.querySelectorAll('[data-p]').forEach(x=>{if(x.type==='password'){if(x.value!=='')d.params[x.dataset.p]=x.value;}else if(x.value!=='')d.params[x.dataset.p]=x.value;else delete d.params[x.dataset.p]});['print_start_hotend_threshold','print_start_bed_threshold','print_finished_hotend_threshold','print_finished_bed_threshold','print_finished_delay_seconds','hotend_threshold','bed_threshold','delay_seconds','price_kwh'].forEach(k=>d[k]=Number(d[k]));}
+function collectAll(){
+const card=document.querySelector('#devices .device');
+if(card&&devices[selectedIndex])collectCard(card,devices[selectedIndex]);
+return {devices}
+}
+function cloneDevices(x){return JSON.parse(JSON.stringify(x||[]))}
+function selectDevice(value){
+const current=devices[selectedIndex]?.id;
+if(String(value)===String(current))return;
+if(dirty){
+if(!confirm('Discard unsaved changes to the current device?')){
+$('device_select').value=String(current||'');
+return;
+}
+devices=cloneDevices(savedDevices);
+}
+const next=devices.findIndex(d=>String(d.id)===String(value));
+if(next<0){render();return}
+selectedIndex=next;
+dirty=false;
+render();
+}
+async function load(){
+try{
+let c=await api('/api/config');
+devices=(c.devices||[]).map(d=>({...d,params:d.params||{}}));
+savedDevices=cloneDevices(devices);
+selectedIndex=0;dirty=false;
+
+if(!devices.length)devices=[blankDevice()];
+render();await refreshStatus()
+}catch(e){$('globalmsg').textContent=e.message}
+}
+function addDevice(){
+if(dirty){
+if(!confirm('Discard unsaved changes to the current device before adding a new one?'))return;
+devices=cloneDevices(savedDevices);
+}
+devices.push(blankDevice());
+selectedIndex=devices.length-1;dirty=true;render();
+$('globalmsg').textContent='New device created. Configure it and press Save device.';
+}
+async function saveDevice(){
+try{
+const c=collectAll();
+const r=await api('/api/config',c);
+savedDevices=cloneDevices(devices);dirty=false;
+$('globalmsg').textContent='Device saved. '+r.message;
+render();await refreshStatus()
+}catch(e){$('globalmsg').textContent=e.message}
+}
+async function refreshStatus(){try{let r=await api('/api/status');let soc=r.soc||{};$('soc_node').textContent=`SOC: ${soc.name||'opencreatorsoc.local'} · IP: ${soc.ip||'not detected'}${soc.hostname?' · Hostname: '+soc.hostname:''}`;let p=r.printer||{};$('printer').textContent=p.ok?`SOC Moonraker: ${p.print} · Hotends: ${(p.hotends||[]).map(h=>h.available?`${h.name} ${h.temperature}°C (target ${h.target})`:`${h.name} unavailable`).join(' · ')} · Bed ${p.bed??'n/a'}°C`:'SOC Moonraker unavailable: '+(p.error||'connection failed');let b=r.sbc||{};$('sbc').textContent=`SBC: ${b.name||'opencreatorsbc.local'} · IP: ${b.ip||'not detected'} · ${b.moonraker?'Moonraker OK · Klipper '+(b.klippy_state||'unknown')+' · Print '+(b.print||'unknown'):b.available?'Moonraker unavailable':'not detected'}`}catch(e){$('printer').textContent=e.message}}
+let trig=[],trigEvents=[];
+function trigDevOpts(cur){return savedDevices.map(d=>`<option value="${esc(d.id)}" ${d.id===cur?'selected':''}>${esc(d.label||d.name||d.id)}</option>`).join('')}
+function renderTriggers(){const box=$('triggers');box.textContent='';if(!trig.length){box.innerHTML='<p class="muted small">No triggers.</p>';return}
+trig.forEach((t,i)=>{const r=document.createElement('div');r.className='card';r.style.margin='8px 0';
+r.innerHTML=`<div class="row"><select data-k="kind"><option value="macro" ${t.kind==='macro'?'selected':''}>Macro called</option><option value="event" ${t.kind==='event'?'selected':''}>Printer event</option></select>
+${t.kind==='macro'?'<select data-k="macro"></select><select data-k="position"><option value="start"'+(t.position==='start'?' selected':'')+'>at macro start</option><option value="end"'+(t.position==='end'?' selected':'')+'>at macro end</option></select>':'<select data-k="event">'+trigEvents.map(e=>`<option value="${esc(e.id)}" ${e.id===t.event?'selected':''}>${esc(e.label)}</option>`).join('')+'</select>'}
+</div><div class="row"><select data-k="device_id">${trigDevOpts(t.device_id)}</select><select data-k="action"><option value="on" ${t.action==='on'?'selected':''}>Turn ON</option><option value="off" ${t.action==='off'?'selected':''}>Turn OFF</option></select>
+<input data-k="delay_s" type="number" min="0" max="3600" value="${t.delay_s||0}" title="Delay (s)" style="width:90px"><label class="check"><input data-k="enabled" type="checkbox" ${t.enabled?'checked':''}> Enabled</label><button class="secondary" onclick="delTrigger(${i})">Delete</button></div>
+<div class="muted small" id="tl${i}"></div>`;
+r.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{const k=el.dataset.k;t[k]=el.type==='checkbox'?el.checked:(k==='delay_s'?+el.value:el.value);if(k==='kind')renderTriggers()});
+const sel=r.querySelector('select[data-k="macro"]');if(sel)loadMacros().then(list=>{sel.append(new Option('— choose macro —',''));(list.includes(t.macro)||!t.macro?list:[t.macro,...list]).forEach(n=>sel.append(new Option(n,n)));sel.value=t.macro||''}).catch(()=>sel.append(new Option(t.macro||'Macros unavailable',t.macro||'')));
+box.append(r)})}
+function addTrigger(){if(!savedDevices.length){$('trigmsg').textContent='Save a device first.';return}trig.push({id:'',label:'',kind:'macro',macro:'',event:trigEvents.length?trigEvents[0].id:'',position:'start',device_id:savedDevices[0].id,action:'on',delay_s:0,enabled:true});renderTriggers()}
+function delTrigger(i){trig.splice(i,1);renderTriggers()}
+async function saveTriggers(){try{const r=await api('/api/triggers',{triggers:trig});$('trigmsg').textContent=r.message;trig=r.triggers;renderTriggers();pollTrig()}catch(e){$('trigmsg').textContent=e.message}}
+async function pollTrig(){try{const r=await api('/api/triggers');$('trigmsg').textContent=r.status.message||$('trigmsg').textContent;if(r.status.state==='running')setTimeout(pollTrig,2000)}catch(e){}}
+async function loadTriggers(){try{const r=await api('/api/triggers');trig=r.triggers;trigEvents=r.events;$('trigmsg').textContent=r.status.message||'';renderTriggers();r.triggers.forEach((t,i)=>{const l=r.last[t.id];if(l&&$('tl'+i))$('tl'+i).textContent='Last run: '+new Date(l.time*1000).toLocaleString()+' · '+l.message})}catch(e){$('trigmsg').textContent=e.message}}
+
+load();loadTriggers();
+</script></body></html>
