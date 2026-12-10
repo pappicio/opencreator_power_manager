@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 PLUGIN_ID='opencreator_power_manager'
-VERSION='1.4.0'
+VERSION='1.4.1'
 PORT=int(os.environ.get('OC_PM_PORT') or 8890)
 OC=Path(os.environ.get('OC_ROOT') or '/usr/data/opencreator')
 DATA=Path(os.environ.get('OC_PM_DATA') or OC/'opencreator_power_manager_data')
