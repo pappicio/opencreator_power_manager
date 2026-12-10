@@ -1,7 +1,7 @@
 {
   "id": "opencreator_power_manager",
   "name": "OpenCreator Power Manager",
-  "version": "1.4.1",
+  "version": "1.4.3",
   "description": "Multi-device power control: independent automation, safe OFF after cooldown, triggers (macro called / printer event -> device action), energy tracking. Tasmota, Shelly, ESPHome, Home Assistant, MQTT, Zigbee2MQTT, openHAB, Domoticz, ioBroker, Sonoff DIY, Kasa, Hue, SmartThings, WLED, HTTP, Klipper macros/objects, Wake-on-LAN, SBC shutdown. Standalone: adds nothing to Moonraker.",
   "startup": [
     {

@@ -1,4 +1,4 @@
-# OpenCreator Power Manager 1.4.1
+# OpenCreator Power Manager 1.4.3
 
 A standalone OpenCreator plugin that switches and automates **any number of power devices** (smart plugs, relays, strips, hosts) from one web page, with safe automatic OFF after printing, **triggers** (macro called / printer event → action on a device) and per-device energy and cost tracking.
 
@@ -68,7 +68,7 @@ All ON actions run before any OFF action. A failed automatic OFF is retried with
 
 ---
 
-## 4. Triggers
+## 4. Triggers (inside each device card, under the print/cooldown settings)
 
 A trigger runs **ON or OFF on a saved device**, with an optional delay, when:
 
