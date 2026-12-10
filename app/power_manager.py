@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 PLUGIN_ID='opencreator_power_manager'
-VERSION='1.4.3'
+VERSION='1.4.4'
 PORT=int(os.environ.get('OC_PM_PORT') or 8890)
 OC=Path(os.environ.get('OC_ROOT') or '/usr/data/opencreator')
 DATA=Path(os.environ.get('OC_PM_DATA') or OC/'opencreator_power_manager_data')
@@ -1075,7 +1075,7 @@ def discover_device(d):
     """Protocol-aware discovery. Returns selectable entities with ready-to-use params."""
     d=normalize_device(d,0); p=d.get('params') or {}; typ=d.get('device_type','')
     address=str(p.get('address') or '').strip().rstrip('/')
-    if not address and typ not in ('moonraker_device','klipper_device'): raise ValueError('Enter the device address first')
+    if not address and typ not in ('moonraker_device','klipper_device','klipper_macro','smartthings','zigbee2mqtt','mqtt'): raise ValueError('Enter the device address first')
     if address and not address.startswith(('http://','https://')): address='http://'+address
     found=[]
     def get_json(url,timeout=4,headers=None):
@@ -1152,6 +1152,87 @@ def discover_device(d):
         objs=json.loads(req(moonraker_base()+'/printer/objects/list',timeout=5).decode() or '{}').get('result',{}).get('objects',[])
         for o in sorted(objs):
             if KOBJ.match(str(o)): found.append({'id':str(o),'label':str(o),'params':{'object_name':str(o)}})
+    elif typ=='klipper_macro':
+        for name in list_macros(fresh=True):
+            found.append({'id':name,'label':name,'params':{'on_macro':name}})
+    elif typ=='wled':
+        info=get_json(address+'/json/info',timeout=5)
+        state=get_json(address+'/json/state',timeout=5)
+        name=str(info.get('name') or info.get('arch') or urllib.parse.urlsplit(address).hostname or 'WLED')
+        found.append({'id':str(info.get('mac') or info.get('vid') or 'wled'), 'label':name+' (WLED · '+str((info.get('leds') or {}).get('count','?'))+' LEDs)',
+            'params':{'address':address,'on_url':address+'/json/state','off_url':address+'/json/state','status_url':address+'/json/state'}})
+    elif typ=='homeassistant':
+        token=str(p.get('token') or '').strip()
+        if not token: raise RuntimeError('Enter the Home Assistant long-lived access token first')
+        host=address
+        if not host.startswith(('http://','https://')):
+            host=(p.get('protocol') or 'http')+'://'+host
+            if p.get('port'): host+=':'+str(_num(p.get('port'),8123))
+            elif host.count(':')<2: host+=':8123'
+        states=get_json(host+'/api/states',timeout=8,headers={'Authorization':'Bearer '+token})
+        for item in states if isinstance(states,list) else []:
+            entity=str(item.get('entity_id') or '')
+            domain=entity.split('.',1)[0] if '.' in entity else ''
+            if domain not in ('switch','light','input_boolean'): continue
+            label=str((item.get('attributes') or {}).get('friendly_name') or entity)
+            found.append({'id':entity,'label':label+' ('+entity+')','params':{'address':host,'protocol':'http','port':0,'token':token,'device':entity,'domain':domain}})
+    elif typ=='tplink_smartplug':
+        kasa_host=urllib.parse.urlsplit(address).netloc or address
+        info=kasa_call({'address':kasa_host,'port':p.get('port',9999)}, {'system':{'get_sysinfo':{}}}).get('system',{}).get('get_sysinfo',{})
+        children=info.get('children') or []
+        if children:
+            for child in children:
+                cid=str(child.get('id') or '')
+                found.append({'id':cid,'label':str(child.get('alias') or cid)+' (outlet)', 'params':{'address':address,'port':p.get('port',9999),'output_id':cid}})
+        elif 'relay_state' in info:
+            found.append({'id':'main','label':str(info.get('alias') or info.get('model') or 'TP-Link Kasa')+' (main outlet)','params':{'address':address,'port':p.get('port',9999)}})
+        else: raise RuntimeError('Kasa discovery: unsupported/newer login firmware')
+    elif typ=='hue':
+        key=str(p.get('api_key') or '').strip()
+        if not key: raise RuntimeError('Enter the Hue bridge application key first (press the bridge link button and create the key)')
+        lights=get_json(address+'/api/'+urllib.parse.quote(key,safe='')+'/lights',timeout=5)
+        groups=get_json(address+'/api/'+urllib.parse.quote(key,safe='')+'/groups',timeout=5)
+        for ident,item in (lights.items() if isinstance(lights,dict) else []):
+            found.append({'id':str(ident),'label':str(item.get('name') or 'Light '+str(ident))+' (light)','params':{'address':address,'api_key':key,'device_id':str(ident),'device_type':'light'}})
+        for ident,item in (groups.items() if isinstance(groups,dict) else []):
+            if str(ident)=='0': continue
+            found.append({'id':'group-'+str(ident),'label':str(item.get('name') or 'Group '+str(ident))+' (group)','params':{'address':address,'api_key':key,'device_id':str(ident),'device_type':'group'}})
+    elif typ=='openhab':
+        headers={}
+        if p.get('token'): headers['Authorization']='Bearer '+str(p['token'])
+        elif p.get('user'): headers.update(_basic(p.get('user'),p.get('password')))
+        items=get_json(address+'/rest/items?type=Switch',timeout=6,headers=headers)
+        for item in items if isinstance(items,list) else []:
+            name=str(item.get('name') or '')
+            if name: found.append({'id':name,'label':str(item.get('label') or name)+' ('+name+')','params':{'address':address,'item':name,'token':p.get('token',''),'user':p.get('user',''),'password':p.get('password','')}})
+    elif typ=='domoticz':
+        headers=_basic(p.get('user'),p.get('password'))
+        data=get_json(address+'/json.htm?type=devices&filter=light&used=true&order=Name',timeout=6,headers=headers)
+        for item in data.get('result') or []:
+            idx=str(item.get('idx') or '')
+            if idx.isdigit(): found.append({'id':idx,'label':str(item.get('Name') or 'Device '+idx)+' (idx '+idx+')','params':{'address':address,'idx':idx,'user':p.get('user',''),'password':p.get('password','')}})
+    elif typ=='smartthings':
+        token=str(p.get('token') or '').strip()
+        if not token: raise RuntimeError('Enter the SmartThings personal access token first')
+        data=json.loads(req('https://'+ST_HOST+'/v1/devices?count=200',headers={'Authorization':'Bearer '+token},timeout=8,allow=(ST_HOST,)).decode() or '{}')
+        for item in data.get('items') or []:
+            caps=[]
+            for comp in item.get('components') or []:
+                for cap in comp.get('capabilities') or []: caps.append(cap.get('id'))
+            if 'switch' in caps:
+                ident=str(item.get('deviceId') or '')
+                found.append({'id':ident,'label':str(item.get('label') or item.get('name') or ident),'params':{'token':token,'device':ident}})
+    elif typ=='zigbee2mqtt':
+        topic=str(p.get('base_topic') or 'zigbee2mqtt').strip().strip('/')+'/bridge/devices'
+        raw=mqtt_last(p,topic,wait=3)
+        if not raw: raise RuntimeError('No retained Zigbee2MQTT bridge/devices message. Check broker settings and Zigbee2MQTT availability.')
+        devices=json.loads(raw)
+        for item in devices if isinstance(devices,list) else []:
+            definition=item.get('definition') or {}; exposes=item.get('exposes') or []
+            has_switch=any((e.get('type') in ('switch','light') or e.get('property')=='state') for e in exposes if isinstance(e,dict))
+            if item.get('type')=='Coordinator' or not has_switch: continue
+            name=str(item.get('friendly_name') or item.get('ieee_address') or '')
+            if name: found.append({'id':name,'label':name+' (Zigbee2MQTT)','params':{'broker':p.get('broker'),'port':p.get('port',1883),'username':p.get('username',''),'password':p.get('password',''),'base_topic':p.get('base_topic') or 'zigbee2mqtt','friendly_name':name}})
     else:
         raise ValueError('Auto-discovery is not available for this protocol yet. Configure its fields manually.')
     if not found: raise RuntimeError('No controllable switch found on this device')

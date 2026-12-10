@@ -38,6 +38,10 @@ class Fake(BaseHTTPRequestHandler):
                 "extruder": {"temperature": state["hot"], "target": 0}, "heater_bed": {"temperature": 25, "target": 0}}}})
         if self.path.startswith("/cm?cmnd=Power"):
             return self.reply({"POWER": "ON"})
+        if self.path.startswith("/json/info"):
+            return self.reply({"name": "Test WLED", "mac": "AA:BB:CC:DD:EE:FF", "leds": {"count": 65}})
+        if self.path.startswith("/json/state"):
+            return self.reply({"on": False})
         if self.path.startswith("/api/states/"):
             return self.reply({"state": "on"})
         if self.path.startswith("/api/KEY/lights/1"):
@@ -315,6 +319,15 @@ class Case(unittest.TestCase):
         self.assertEqual(self.call("/api/action", {"device_id": "klipper_macro", "action": "on"})[0], 400)
         self.assertFalse(any("M112" in str(c) for c in state["calls"][n:] if c[0] == "POST"))
         self.assertEqual(self.call("/api/discover", {"device": self.extra("klipper_device")})[1]["devices"][0]["params"]["object_name"], "output_pin printer_relay")
+
+    def test_21_wled_discovery(self):
+        d = self.extra("wled", address="127.0.0.1:%d" % self.fp)
+        code, result = self.call("/api/discover", {"device": d})
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["protocol"], "wled")
+        self.assertEqual(len(result["devices"]), 1)
+        self.assertIn("Test WLED", result["devices"][0]["label"])
+        self.assertEqual(result["devices"][0]["params"]["status_url"], "http://127.0.0.1:%d/json/state" % self.fp)
 
     def test_16_nothing_written_to_moonraker_config(self):
         files = set(os.listdir(self.tmp + "/cfg"))          # only what test_10 created itself
