@@ -267,7 +267,28 @@ $('globalmsg').textContent='Device saved. '+r.message;
 render();await refreshStatus()
 }catch(e){$('globalmsg').textContent=e.message}
 }
-async function refreshStatus(){try{let r=await api('/api/status');$('modepill').textContent=r.mode==='tunneled'?'Tunneled mode':'SOC mode';let soc=r.soc||{};$('soc_node').textContent=`SOC: ${soc.name||'opencreatorsoc.local'} · IP: ${soc.ip||'not detected'}${soc.hostname?' · Hostname: '+soc.hostname:''}`;let p=r.printer||{};$('printer').textContent=p.ok?`SOC Moonraker: ${p.print} · Hotends: ${(p.hotends||[]).map(h=>h.available?`${h.name} ${h.temperature}°C (target ${h.target})`:`${h.name} unavailable`).join(' · ')} · Bed ${p.bed??'n/a'}°C`:'SOC Moonraker unavailable: '+(p.error||'connection failed');let b=r.sbc||{};$('sbc').textContent=`SBC: ${b.name||'opencreatorsbc.local'} · IP: ${b.ip||'not detected'} · ${b.moonraker?'Moonraker OK · Klipper '+(b.klippy_state||'unknown')+' · Print '+(b.print||'unknown'):b.available?'Moonraker unavailable':'not detected'}`}catch(e){$('printer').textContent=e.message}}
+async function refreshStatus(){
+try{
+let r=await api('/api/status');
+let tunneled=r.mode==='tunneled';
+$('modepill').textContent=tunneled?'Tunneled mode':'SOC mode';
+
+let soc=r.soc||{};
+$('soc_node').textContent=`SOC: ${soc.name||'opencreatorsoc.local'} · IP: ${soc.ip||'not detected'}${soc.hostname?' · Hostname: '+soc.hostname:''}`;
+
+let p=r.printer||{};
+let b=r.sbc||{};
+let temps=`Print: ${p.print||'unknown'} · Hotends: ${(p.hotends||[]).map(h=>h.available?`${h.name} ${h.temperature}°C (target ${h.target})`:`${h.name} unavailable`).join(' · ')} · Bed ${p.bed??'n/a'}°C`;
+
+if(tunneled){
+$('printer').textContent=`SOC Moonraker: unavailable · Tunneled Moonraker: ${b.moonraker?'OK':'unavailable'} · Tunneled Klipper: ${b.moonraker?(b.klippy_state||'unknown'):'unavailable'} · ${p.ok?temps:'Printer data unavailable: '+(p.error||'connection failed')}`;
+}else{
+$('printer').textContent=p.ok?`SOC Moonraker: OK · ${temps}`:'SOC Moonraker unavailable: '+(p.error||'connection failed');
+}
+
+$('sbc').textContent=`SBC: ${b.name||'opencreatorsbc.local'} · IP: ${b.ip||'not detected'} · ${b.moonraker?'Moonraker OK · Klipper '+(b.klippy_state||'unknown')+' · Print '+(b.print||'unknown'):b.available?'Moonraker unavailable':'not detected'}`;
+}catch(e){$('printer').textContent=e.message}
+}
 let trig=[],trigEvents=[];
 function renderDevTriggers(card,d){const box=card.querySelector('.devtrig');if(!box)return;box.textContent='';
 const saved=savedDevices.some(x=>x.id===d.id);

@@ -806,23 +806,9 @@ def direct_power(c, action):
     return direct_device_action(c, action)
 
 def local_ipv4(peer_ip=None):
-    # Discover the Creator's outbound interface address without hard-coding wlan0.
-    if peer_ip:
-        sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-        try:
-            sock.connect((peer_ip,7125))
-            address=sock.getsockname()[0]
-            if address and not address.startswith('127.'):
-                return address
-        except Exception: pass
-        finally: sock.close()
-    try:
-        for item in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET):
-            address=item[4][0]
-            if address and not address.startswith('127.'):
-                return str(ipaddress.IPv4Address(address))
-    except Exception: pass
-    return None
+    # Always resolve the Creator SOC hostname through the existing mDNS resolver.
+    address=resolve_ip('opencreatorsoc.local')
+    return str(address) if address and address.version==4 else None
 
 def soc_status():
     return {'name':'opencreatorsoc.local','hostname':socket.gethostname(),'ip':local_ipv4()}
