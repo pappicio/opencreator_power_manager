@@ -10,6 +10,18 @@ A standalone OpenCreator plugin that switches and automates **any number of powe
 
 ---
 
+## Native core (v1.5)
+
+The resident service is a native C binary (`scripts/oc-power-manager`): web UI, printer
+monitoring, automation and macro/event triggers. Python is started **only on demand**
+(`app/pm_helper.py`, one-shot) to talk to the device protocols (Tasmota, Shelly, MQTT, Kasa ...)
+and to edit the Klipper macros for the triggers, then exits. `app/power_manager.py` stays in the
+plugin: the helper uses it, and `uninstall.sh` runs its `--remove-config` cleanup.
+
+Build on the Ubuntu VM with the Creator 5 toolchain:
+
+    make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-
+
 ## 1. How it works
 
 1. You add **devices**. Each one has a protocol (how to talk to it), its own settings, its own automation and its own OFF protection.

@@ -4,6 +4,12 @@ PLUGIN_DIR="${OC_PLUGIN_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
 PYTHON="/usr/data/python-hf/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="/usr/prog/Python-3.8.2/bin/python3"
 [ -x "$PYTHON" ] || { echo "Python 3 not found" >&2; exit 1; }
+if [ ! -f "$PLUGIN_DIR/scripts/oc-power-manager" ]; then
+  echo "ERROR: native binary missing: $PLUGIN_DIR/scripts/oc-power-manager" >&2
+  echo "Build it first: make CROSS_COMPILE=<toolchain>/mips-xburst2-linux-gnu-" >&2
+  exit 1
+fi
+chmod +x "$PLUGIN_DIR/scripts/oc-power-manager" 2>/dev/null || true
 DATA="/usr/data/opencreator/opencreator_power_manager_data"
 mkdir -p "$DATA"
 if [ ! -f "$DATA/config.json" ]; then
@@ -19,3 +25,4 @@ fi
 echo "OpenCreator Power Manager installed. Open http://opencreatorsoc.local:8890/"
 # An update keeps the old service running: stop it, the supervisor starts the new one.
 pkill -f "app/power_manager.py" 2>/dev/null || true
+pkill -f "scripts/oc-power-manager" 2>/dev/null || true
