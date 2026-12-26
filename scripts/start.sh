@@ -8,7 +8,6 @@ if [ ! -f "$BIN" ]; then
     echo "[Power Manager] Native binary missing: $BIN (build it with 'make')." >&2
     exit 1
 fi
-[ -x "$BIN" ] || chmod +x "$BIN" 2>/dev/null || true
 # Mode (SoC / tunneled), the SBC address and Moonraker are resolved by the service itself,
 # at every use: the service must start even when the SBC is not up yet.
 exec "$BIN"

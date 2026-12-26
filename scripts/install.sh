@@ -11,7 +11,6 @@ if [ ! -f "$PLUGIN_DIR/scripts/oc-power-manager" ]; then
   echo "Build it first: make CROSS_COMPILE=<toolchain>/mips-xburst2-linux-gnu-" >&2
   exit 1
 fi
-chmod +x "$PLUGIN_DIR/scripts/oc-power-manager" 2>/dev/null || true
 DATA="/usr/data/opencreator/opencreator_power_manager_data"
 mkdir -p "$DATA"
 if [ ! -f "$DATA/config.json" ]; then
