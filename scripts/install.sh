@@ -4,6 +4,8 @@ PLUGIN_DIR="${OC_PLUGIN_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
 PYTHON="/usr/data/python-hf/bin/python3"
 [ -x "$PYTHON" ] || PYTHON="/usr/prog/Python-3.8.2/bin/python3"
 [ -x "$PYTHON" ] || { echo "Python 3 not found" >&2; exit 1; }
+# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc "${1:-}" || true
 if [ ! -f "$PLUGIN_DIR/scripts/oc-power-manager" ]; then
   echo "ERROR: native binary missing: $PLUGIN_DIR/scripts/oc-power-manager" >&2
   echo "Build it first: make CROSS_COMPILE=<toolchain>/mips-xburst2-linux-gnu-" >&2
