@@ -1054,8 +1054,17 @@ def remove_everything():
     if not legacy_cleanup(): print('Nothing to remove from moonraker.conf.')
     triggers=load_triggers()
     print('Macro triggers managed by this plugin: '+(', '.join('%s -> %s'%(t['macro'] or t['event'],t['device_id']) for t in triggers) if triggers else '(none)'))
-    try: print(describe(apply_triggers([])))
+    try:
+        print(describe(apply_triggers([])))
+        if triggers: save(TRIGGERS,{'triggers':triggers,'pending_restart':[],'todo':['SOC','SBC']})      # for the next installation
     except Exception as exc: print('Macro cleanup failed: '+str(exc)+' (the lines {action_respond_info("OCPM:...")} are harmless and can be deleted by hand)')
+
+def apply_kept():
+    raw=load(TRIGGERS,{})
+    if not isinstance(raw,dict) or not raw.get('todo'): return
+    triggers=load_triggers()
+    if any(t['kind']=='macro' for t in triggers): print('Macros: '+describe(apply_triggers(triggers)))
+    else: save_triggers(triggers)
 
 def discover_device(d):
     """Protocol-aware discovery. Returns selectable entities with ready-to-use params."""
@@ -1359,11 +1368,14 @@ def apply_target(label,base,triggers):
     missing=[v[0] for k,v in desired.items() if k not in found]
     out={'label':label,'changed':len(changed),'missing':missing,'restart':None}
     if not changed: return out
+    try: ready=mr_json(base,'/printer/info',4).get('result',{}).get('state')=='ready'
+    except Exception: ready=False
     for path,(old,new) in changed.items():
         try: req(base+'/server/files/config/'+urllib.parse.quote(path+'.ocpm.bak',safe='/'),timeout=5)
         except Exception: _upload(base,path+'.ocpm.bak',old.encode())
     for path,(old,new) in changed.items(): _upload(base,path,new.encode())
     if mr_printing(base): out['restart']='pending'; return out
+    if not ready: out['restart']='later'; return out         # the Klipper not in use: it reads them when it starts
     if restart_klipper(base): out['restart']='ok'; return out
     for path,(old,new) in changed.items(): _upload(base,path,old.encode())     # rollback
     restart_klipper(base); out['restart']='rolled_back'; return out
@@ -1375,6 +1387,7 @@ def describe(results):
         s='%s: %s file(s) updated'%(r['label'],r['changed']) if r['changed'] else '%s: up to date'%r['label']
         if r['restart']=='ok': s+=', Klipper restarted'
         elif r['restart']=='pending': s+=', Klipper restart waits for the end of the print'
+        elif r['restart']=='later': s+=', read when Klipper starts there'
         elif r['restart']=='rolled_back': s+=', Klipper did not start: change undone'
         if r['missing']: s+=' (macro not found: '+', '.join(r['missing'])+')'
         parts.append(s)
@@ -1566,6 +1579,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: return self.send(400,{'ok':False,'error':str(e)})
 
 def main():
+    if '--apply-kept' in sys.argv: return apply_kept()
     if '--remove-config' in sys.argv:
         return remove_everything()
     if not CFG.exists(): save(CFG,DEFAULT)

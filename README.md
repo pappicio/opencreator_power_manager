@@ -1,4 +1,4 @@
-# OpenCreator Power Manager 1.4.3
+# OpenCreator Power Manager
 
 A standalone OpenCreator plugin that switches and automates **any number of power devices** (smart plugs, relays, strips, hosts) from one web page, with safe automatic OFF after printing, **triggers** (macro called / printer event → action on a device) and per-device energy and cost tracking.
 
@@ -132,10 +132,17 @@ Each device can read its own cumulative meter (HTTP) or a Moonraker sensor. The 
 
 ---
 
+### Printer or SBC?
+
+There is a version for the SBC too, [oc-tunneled-power-manager](https://github.com/pappicio/oc-tunneled-power-manager), and one is
+enough. If an SBC is found, the installer asks **here or on the SBC**. On the SBC it can also switch the plug of the printer **on**
+again, but it cannot shut down the SBC itself. If the other one is already installed the installer stops, after copying its devices,
+triggers and energy history if there are none here. Passwords and tokens are not copied: the installer lists the devices.
+
 ## 8. Install / uninstall
 
 - Install with the OpenCreator plugin manager (`oc-plugin install <repo url>`), then open the settings page on port 8890.
-- Uninstall removes the menu entry and the trigger lines from your macros (SOC and SBC, with Klipper restart when idle), plus the old marker block that versions before 1.2 wrote into `moonraker.conf` (with backup). Settings and history stay in the data folder.
+- Uninstall removes the menu entry and the trigger lines from your macros (SOC and SBC, with Klipper restart when idle), plus the old marker block that versions before 1.2 wrote into `moonraker.conf` (with backup). Settings, triggers and history stay in the data folder: the lines are back in the macros at the next installation.
 
 ---
 
