@@ -31,7 +31,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "1.4.4"
+#define VERSION "1.5.4"
 
 static char ROOT[512], DATA[600], CFG_FILE[700], STATE_FILE[700], TRIG_FILE[700], MODE_MARKER[600], API_CONFIG[600],
     PY[300], HELPER[700], LOG_FILE[600], ENV_MR[300];
@@ -1279,9 +1279,10 @@ static void fire(const Json *t)
     pthread_attr_destroy(&at);
 }
 
-/* ---- seen-set for gcode_store entries (64-bit hashes) */
-static uint64_t seen[8192];
-static size_t nseen;
+/* ---- the console lines of the last reading (64-bit hashes): a line that was already there is not news */
+#define STORE_MAX 256
+static uint64_t seen[STORE_MAX], now_there[STORE_MAX];
+static size_t nseen, nnow;
 
 static uint64_t fnv(const char *s)
 {
@@ -1290,16 +1291,14 @@ static uint64_t fnv(const char *s)
     return h ? h : 1;
 }
 
-static int seen_add(uint64_t h) /* returns 1 if already present */
+static int was_there(uint64_t h) /* also notes it for the next reading */
 {
-    size_t i = (size_t)(h % 8192);
-    while (seen[i]) {
-        if (seen[i] == h) return 1;
-        i = (i + 1) % 8192;
-    }
-    seen[i] = h;
-    nseen++;
-    return 0;
+    size_t i;
+    int known = 0;
+    for (i = 0; i < nseen && !known; i++) known = seen[i] == h;
+    for (i = 0; i < nnow && !known; i++) known = now_there[i] == h;
+    if (nnow < STORE_MAX) now_there[nnow++] = h;
+    return known;
 }
 
 static const char *find_tag(const char *msg, char *dev, size_t dsz, char *act)
@@ -1354,7 +1353,7 @@ static void *trigger_thread(void *arg)
     int primed = 0, have_prev = 0;
     char p_print[32] = "";
     int p_homed = 0, p_kerr = 0, p_idle = 0;
-    char last_err[300] = "";
+    char last_err[300] = "", where[256] = "";
     (void)arg;
     for (;;) {
         Json *active = jarr(), *all, *events = jarr(), *macro_tr = jarr();
@@ -1373,10 +1372,17 @@ static void *trigger_thread(void *arg)
         json_free(all);
         if (!active->len) { primed = 0; have_prev = 0; goto next; }
 
+        {
+            /* SoC <-> tunneled: the console of the other Klipper has old lines too, and its state is another one */
+            char base[256];
+            if (moonraker_base(base, sizeof(base), err, sizeof(err)) != 0) { failed = 1; goto fin; }
+            if (strcmp(base, where)) { snprintf(where, sizeof(where), "%s", base); primed = 0; have_prev = 0; nseen = 0; }
+        }
         if (macro_tr->len || !primed) {
             Json *d = NULL, *store;
             if (mr_call("/server/gcode_store?count=80", NULL, &d, err, sizeof(err)) != 0) { failed = 1; goto fin; }
             store = jget(jget(d, "result"), "gcode_store");
+            nnow = 0;
             for (k = 0; store && store->t == J_ARR && k < store->len; k++) {
                 Json *e = store->items[k];
                 char key[1400], dev[100], act[4];
@@ -1388,7 +1394,7 @@ static void *trigger_thread(void *arg)
                     char m[1200];
                     py_str(jget(e, "message"), "None", m, sizeof(m));
                     snprintf(key, sizeof(key), "%.3f|%s", tm, m);
-                    if (seen_add(fnv(key))) continue;
+                    if (was_there(fnv(key))) continue;
                     if (primed && find_tag(m, dev, sizeof(dev), act)) {
                         for (q = 0; q < macro_tr->len; q++) {
                             Json *t = macro_tr->items[q];
@@ -1400,7 +1406,8 @@ static void *trigger_thread(void *arg)
                     }
                 }
             }
-            if (nseen > 3000) { memset(seen, 0, sizeof(seen)); nseen = 0; }
+            memcpy(seen, now_there, nnow * sizeof(seen[0]));
+            nseen = nnow;
             json_free(d);
         }
         if (events->len || !primed) {
