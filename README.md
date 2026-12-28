@@ -157,6 +157,19 @@ triggers and energy history if there are none here. Passwords and tokens are not
 
 `python3 tests/test_power.py` (20 tests: protocols, OFF protection, secrets, triggers with macro editing).
 
+## On the touchscreen
+
+With [HappyScreen](https://opencreatorcfw.github.io/happyscreen/) 0.8.0 or newer the printer's touchscreen can have a **Power Manager**
+page. Turn on **Add to HappyScreen** in the settings page and tick the devices to show; both are saved at once. It is off until you
+want it. On the screen: **Settings**, **HappyPlugins**, or hold a widget on the home screen and add **Power**.
+
+- Turning a device **off takes two taps**. The protections are the same as here: not during a print, not with a hot nozzle, and the
+  screen says why.
+- Only the ticked devices can be switched from there. Their state is asked only while the page is open.
+- The choice is kept on the printer, so it is the same for this plugin and for oc-tunneled-power-manager.
+- The page talks with this plugin through Moonraker, never through Klipper. The API Server of the printer (1.24.11 or newer) puts it
+  there and takes it away.
+
 ## What it installs or checks
 
 The OpenCreator plugins work together, so installing or updating any of them checks that these are present on both

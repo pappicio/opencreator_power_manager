@@ -28,13 +28,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "happyscreen.h"
 #include "json.h"
 #include "util.h"
 
-#define VERSION "1.5.4"
+#define VERSION "1.6.0"
 
 static char ROOT[512], DATA[600], CFG_FILE[700], STATE_FILE[700], TRIG_FILE[700], MODE_MARKER[600], API_CONFIG[600],
-    PY[300], HELPER[700], LOG_FILE[600], ENV_MR[300];
+    PY[300], OC_DIR[400], HELPER[700], LOG_FILE[600], ENV_MR[300];
 static int PORT = 8890;
 static pthread_mutex_t file_mu;
 
@@ -363,6 +364,7 @@ static void save_devices(const Json *devices)
     json_free(n);
     json_free(old);
     json_free(def);
+    hs_edited();                /* another name, one less */
 }
 
 /* ------------------------------------------------------------ name resolution / mode / Moonraker */
@@ -1860,6 +1862,7 @@ static void handle_get(Req *rq)
         send_json(rq, 200, c);
         return;
     }
+    if (!strcmp(r, "/api/screen")) { send_json(rq, 200, hs_shown()); return; }
     if (!strcmp(r, "/api/status")) {
         Json *c = cfg(), *devs = jget(c, "devices"), *res = jobj(), *md = jarr(), *def, *empty = jobj();
         size_t k;
@@ -1884,6 +1887,252 @@ static void handle_get(Req *rq)
         send_json(rq, 404, j);
     }
 }
+
+/* ------------------------------------------------------------ the page on the touchscreen: the devices the user ticked */
+
+#define LOOK_EVERY 15.0         /* s: each look starts a Python, for all the devices together */
+
+typedef struct { char id[100], state[12], said[170]; double at, said_until; int busy; } Look;
+static Look *looks;             /* never shrinks, one for each id */
+static size_t nlooks;
+static int looking;
+static pthread_mutex_t look_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+/* caller holds look_mu */
+static Look *look_of(const char *id)
+{
+    size_t k;
+    Look *l;
+    for (k = 0; k < nlooks; k++) if (!strcmp(looks[k].id, id)) return &looks[k];
+    l = realloc(looks, (nlooks + 1) * sizeof(*l));
+    if (!l) return NULL;
+    looks = l;
+    l = &looks[nlooks++];
+    memset(l, 0, sizeof(*l));
+    snprintf(l->id, sizeof(l->id), "%s", id);
+    snprintf(l->state, sizeof(l->state), "unknown");
+    l->at = -1e9;
+    return l;
+}
+
+static const char *only_way(const Json *d)
+{
+    const char *t = sval(d, "device_type", "");
+    return !strcmp(t, "wol") ? "on" : !strcmp(t, "shutdown_host") ? "off" : "";
+}
+
+/* copies of the ticked devices that are still there */
+static Json *screen_devices(void)
+{
+    Json *c = cfg(), *devs = jget(c, "devices"), *ids = hs_items(), *out = jarr();
+    size_t k, q;
+    for (k = 0; k < ids->len; k++)
+        for (q = 0; q < devs->len; q++)
+            if (!strcmp(sval(devs->items[q], "id", ""), ids->items[k]->s)) { jpush(out, json_dup(devs->items[q])); break; }
+    json_free(ids);
+    json_free(c);
+    return out;
+}
+
+/* asks the devices; skip: not those being switched */
+static void look_at(const Json *devices, int skip)
+{
+    Json *job = jobj(), *r = NULL;
+    char err[300];
+    size_t k;
+    double from = mono_s();
+    int ok;
+    jset(job, "cmd", jstr("states"));
+    jset(job, "devices", json_dup(devices));
+    ok = helper_call(job, &r, err, sizeof(err), 40) == 0;
+    json_free(job);
+    pthread_mutex_lock(&look_mu);
+    for (k = 0; k < devices->len; k++) {
+        const char *id = sval(devices->items[k], "id", "");
+        Look *l = look_of(id);
+        if (!l || (skip && (l->busy || l->at > from))) continue;     /* switched meanwhile */
+        snprintf(l->state, sizeof(l->state), "%s", ok ? sval(r, id, "unknown") : "unknown");
+        l->at = mono_s();
+    }
+    pthread_mutex_unlock(&look_mu);
+    json_free(r);
+}
+
+static void *look_thread(void *arg)
+{
+    Json *devices = arg;
+    look_at(devices, 1);
+    json_free(devices);
+    pthread_mutex_lock(&look_mu);
+    looking = 0;
+    pthread_mutex_unlock(&look_mu);
+    return NULL;
+}
+
+static int spawn_arg(void *(*fn)(void *), void *arg, size_t stack)
+{
+    pthread_t t;
+    pthread_attr_t at;
+    int r;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&at, stack);
+    r = pthread_create(&t, &at, fn, arg);
+    pthread_attr_destroy(&at);
+    return r;
+}
+
+typedef struct { Json *device; char action[4]; } Switch;
+
+static void *switch_thread(void *arg)
+{
+    Switch *s = arg;
+    const char *id = sval(s->device, "id", "");
+    char err[1024] = "";
+    Json *r = NULL, *one = jarr();
+    Look *l;
+    if (direct_power(s->device, s->action, &r, err, sizeof(err)) != 0) {
+        if (!err[0]) snprintf(err, sizeof(err), "it did not work");
+    } else sleep(1);
+    json_free(r);
+    plog("touchscreen: %s %s%s%.300s", id, s->action, err[0] ? ": " : "", err);
+    jpush(one, json_dup(s->device));
+    look_at(one, 0);                                    /* as it is now, before the page is told it is done */
+    pthread_mutex_lock(&look_mu);
+    if ((l = look_of(id))) {
+        l->busy = 0;
+        snprintf(l->said, sizeof(l->said), "%.160s", err);
+        l->said_until = mono_s() + 8;
+    }
+    pthread_mutex_unlock(&look_mu);
+    json_free(one);
+    json_free(s->device);
+    free(s);
+    return NULL;
+}
+
+static int screen_switch(const Json *devices, const Json *asked, char *err, size_t esz)
+{
+    const char *id = jstr_or(asked, "id", ""), *action, *way;
+    const Json *on = jget(asked, "on"), *d = NULL;
+    size_t k;
+    Look *l;
+    Switch *s;
+    for (k = 0; k < devices->len; k++) if (!strcmp(sval(devices->items[k], "id", ""), id)) d = devices->items[k];
+    if (!d || !on || on->t != J_BOOL) { snprintf(err, esz, "not one of the devices"); return -1; }
+    action = on->b ? "on" : "off";
+    way = only_way(d);
+    if (way[0] && strcmp(way, action)) { snprintf(err, esz, "this device cannot do that"); return -1; }
+    pthread_mutex_lock(&look_mu);
+    l = look_of(id);
+    if (!l || l->busy) { pthread_mutex_unlock(&look_mu); return 0; }
+    for (k = 0; k < nlooks; k++) looks[k].said[0] = '\0';
+    l->busy = 1;
+    pthread_mutex_unlock(&look_mu);
+    s = calloc(1, sizeof(*s));
+    if (s) {
+        s->device = json_dup(d);
+        snprintf(s->action, sizeof(s->action), "%s", action);
+    }
+    if (!s || spawn_arg(switch_thread, s, 192 * 1024) != 0) {
+        if (s) { json_free(s->device); free(s); }
+        pthread_mutex_lock(&look_mu);
+        if ((l = look_of(id))) l->busy = 0;
+        pthread_mutex_unlock(&look_mu);
+        snprintf(err, esz, "no memory");
+        return -1;
+    }
+    return 0;
+}
+
+/* What the page of HappyScreen can ask: only for the devices that were ticked. */
+static Json *screen_answer(const char *method, const Json *asked, char *err, size_t esz)
+{
+    Json *devices = screen_devices(), *r, *list;
+    char label[48];
+    double t = mono_s();
+    size_t k;
+    int due = 0;
+    if (!strcmp(method, "switch")) {
+        if (screen_switch(devices, asked, err, esz) != 0) { json_free(devices); return NULL; }
+    } else if (strcmp(method, "state") && strcmp(method, "buttons")) {
+        snprintf(err, esz, "unknown request");
+        json_free(devices);
+        return NULL;
+    }
+    r = jobj();
+    list = jarr();
+    hs_label(label, sizeof(label));
+    jset(r, "buttons", jstr(label));
+    pthread_mutex_lock(&look_mu);
+    for (k = 0; k < devices->len; k++) {
+        const char *id = sval(devices->items[k], "id", "");
+        Look *l = look_of(id);
+        Json *d = jobj();
+        jset(d, "id", jstr(id));
+        jset(d, "state", jstr(l ? l->state : "unknown"));
+        jset(d, "busy", jbool(l && l->busy));
+        jset(d, "said", jstr(l && t < l->said_until ? l->said : ""));
+        jpush(list, d);
+        if (l && !l->busy && t - l->at >= (jget(asked, "opened") ? 3.0 : LOOK_EVERY)) due = 1;
+    }
+    if (due && !looking && strcmp(method, "buttons")) looking = 1;      /* the page is open */
+    else due = 0;
+    pthread_mutex_unlock(&look_mu);
+    jset(r, "devices", list);
+    if (due) {
+        Json *copy = json_dup(devices);
+        if (spawn_arg(look_thread, copy, 192 * 1024) != 0) {
+            json_free(copy);
+            pthread_mutex_lock(&look_mu);
+            looking = 0;
+            pthread_mutex_unlock(&look_mu);
+        }
+    }
+    if (!strcmp(method, "buttons")) {
+        Json *items = jarr();
+        for (k = 0; k < devices->len; k++) {
+            const Json *d = devices->items[k];
+            Json *i = jobj();
+            const char *text = sval(d, "label", "");
+            char cut[240];
+            snprintf(cut, sizeof(cut), "%.230s", text[0] ? text : sval(d, "name", ""));
+            trunc_chars(cut, 60);
+            jset(i, "id", jstr(sval(d, "id", "")));
+            jset(i, "text", jstr(cut));
+            jset(i, "only", jstr(only_way(d)));
+            jpush(items, i);
+        }
+        jset(r, "items", items);
+    }
+    json_free(devices);
+    return r;
+}
+
+static int screen_valid(const char *id)
+{
+    Json *c = cfg(), *devs = jget(c, "devices");
+    size_t k;
+    int ok = 0;
+    for (k = 0; k < devs->len; k++) if (!strcmp(sval(devs->items[k], "id", ""), id)) ok = 1;
+    json_free(c);
+    return ok;
+}
+
+static int screen_moonraker(char *url, size_t sz)
+{
+    char err[300];
+    return moonraker_base(url, sz, err, sizeof(err));
+}
+
+static void screen_log(const char *text) { plog("%s", text); }
 
 static const char *CFG_ACTIONS[] = {"none", "on", "off", NULL};
 
@@ -1915,6 +2164,20 @@ static void handle_post(Req *rq)
     c = cfg();
     saved = jget(c, "devices");
 
+    if (!strcmp(r, "/api/screen")) {
+        Json *on = jget(data, "on"), *had = hs_items(), *res;
+        if (on && on->t == J_BOOL && on->b && !had->len && !jget(data, "items")) {       /* the first time: every device */
+            Json *all = jarr();
+            size_t k;
+            for (k = 0; k < saved->len && k < HS_MOST; k++) jpush(all, jstr(sval(saved->items[k], "id", "")));
+            jset(data, "items", all);
+        }
+        json_free(had);
+        res = hs_set(data, err, sizeof(err));
+        if (res) send_json(rq, 200, res);
+        else send_fail(rq, 400, err);
+        goto done;
+    }
     if (!strcmp(r, "/api/discover") || !strcmp(r, "/api/test")) {
         Json *dev, *raw = jget(data, "device"), *res = NULL;
         int own = 0;
@@ -2101,6 +2364,7 @@ int main(void)
         snprintf(ROOT, sizeof(ROOT), "%s", exe);
     }
     snprintf(oc, sizeof(oc), "%s", envd("OC_ROOT", "/usr/data/opencreator"));
+    snprintf(OC_DIR, sizeof(OC_DIR), "%s", oc);
     {
         char tmp[700];
         snprintf(tmp, sizeof(tmp), "%s/opencreator_power_manager_data", oc);
@@ -2161,6 +2425,12 @@ int main(void)
     spawn(worker_thread, 256 * 1024);
     spawn(trigger_thread, 256 * 1024);
     spawn(retry_thread, 192 * 1024);
+    {
+        static HsConf hs = {"opencreator_power_manager", "oc-power-manager-screen", "oc_power_manager", VERSION, DATA, NULL,
+                            screen_moonraker, screen_valid, screen_answer, screen_log};
+        hs.root = OC_DIR;
+        hs_start(&hs);
+    }
 
     ls = socket(AF_INET, SOCK_STREAM, 0);
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));

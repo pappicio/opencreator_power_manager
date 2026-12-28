@@ -12,5 +12,7 @@ fi
 if [ -f "$PLUGIN_DIR/scripts/oc_navi.py" ]; then
   "$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" remove "Power Manager" 8890 "/" || true
 fi
+HS=/usr/data/opencreator/bridge/cmd/oc-happyscreen
+[ ! -x "$HS" ] || "$HS" --own remove opencreator_power_manager || true
 # Settings and energy history are kept in $DATA (delete that folder by hand to remove them).
 echo "OpenCreator Power Manager uninstalled."

@@ -18,7 +18,7 @@ endif
 LDLIBS  := -lpthread -lm
 
 TARGET  := scripts/oc-power-manager
-SRC     := src/power.c src/json.c src/util.c
+SRC     := src/power.c src/json.c src/util.c src/happyscreen.c
 HDR     := $(wildcard src/*.h)
 
 all: $(TARGET)

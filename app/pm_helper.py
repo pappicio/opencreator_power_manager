@@ -6,7 +6,7 @@ a device protocol (and the Klipper macro-trigger file editing) is done here, on 
 same functions as before (power_manager.py), then this process exits.
 
 stdin : {"cmd": ..., ...}     stdout: {"ok": true, "result": ...} | {"ok": false, "error": "..."}
-cmds  : status {device} | action {device, action} | discover {device} | meter {device}
+cmds  : status {device} | states {devices}: {id: "on"|"off"|"unknown"}, all at the same time | action {device, action} | discover {device} | meter {device}
         apply-triggers {triggers} | retry-pending
 """
 import json
@@ -25,6 +25,16 @@ def main():
         cmd = job.get('cmd')
         if cmd == 'status':
             out = pm.direct_device_status(job['device'])
+        elif cmd == 'states':
+            from concurrent.futures import ThreadPoolExecutor
+
+            def state(d):
+                try:
+                    return d['id'], pm.direct_device_status(d).get('state') or 'unknown'
+                except Exception:
+                    return d['id'], 'unknown'
+            with ThreadPoolExecutor(8) as pool:
+                out = dict(pool.map(state, job['devices']))
         elif cmd == 'action':
             out = pm.direct_device_action(job['device'], job['action'])
         elif cmd == 'discover':
