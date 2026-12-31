@@ -2,6 +2,8 @@
 import json, os, re, time, threading, urllib.error, urllib.request, urllib.parse, subprocess, socket, ipaddress, sys, uuid, hmac, secrets, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import oc_net
 
 ROOT=Path(__file__).resolve().parent.parent
 PLUGIN_ID='opencreator_power_manager'
@@ -88,8 +90,8 @@ def resolve_ip(host):
     except ValueError: pass
     now=time.time(); hit=_RES.get(host)
     if hit and now<hit[1]: return hit[0]
-    ip=None
-    if host.endswith('.local'):
+    ip=oc_net.known(host); ip=ipaddress.ip_address(ip) if ip else None
+    if ip is None and host.endswith('.local'):
         try:
             r=subprocess.run(['/opt/bin/avahi-resolve-host-name','-4',host],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,universal_newlines=True,timeout=4)
             for field in reversed(r.stdout.split()):
@@ -132,7 +134,7 @@ def req(url, method='GET', data=None, headers=None, timeout=5, allow=()):
 def remote_host():
     try: host=str(json.loads(API_CONFIG.read_text()).get('remote_host') or '').strip()
     except Exception: host=''
-    return host or 'opencreatorsbc.local'
+    return oc_net.linked() or host or 'opencreatorsbc.local'
 
 def current_mode():
     """Tunneled when tunneled.sh is executable (as the other OpenCreator plugins decide)."""

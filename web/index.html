@@ -276,7 +276,7 @@ let tunneled=r.mode==='tunneled';
 $('modepill').textContent=tunneled?'Tunneled mode':'SOC mode';
 
 let soc=r.soc||{};
-$('soc_node').textContent=`SOC: ${soc.name||'opencreatorsoc.local'} · IP: ${soc.ip||'not detected'}${soc.hostname?' · Hostname: '+soc.hostname:''}`;
+$('soc_node').textContent=`SOC · IP: ${soc.ip||'not detected'}${soc.hostname?' · Hostname: '+soc.hostname:''}`;
 
 let p=r.printer||{};
 let b=r.sbc||{};
@@ -288,7 +288,7 @@ $('printer').textContent=`SOC Moonraker: unavailable · Tunneled Moonraker: ${b.
 $('printer').textContent=p.ok?`SOC Moonraker: OK · ${temps}`:'SOC Moonraker unavailable: '+(p.error||'connection failed');
 }
 
-$('sbc').textContent=`SBC: ${b.name||'opencreatorsbc.local'} · IP: ${b.ip||'not detected'} · ${b.moonraker?'Moonraker OK · Klipper '+(b.klippy_state||'unknown')+' · Print '+(b.print||'unknown'):b.available?'Moonraker unavailable':'not detected'}`;
+$('sbc').textContent=`SBC · IP: ${b.ip||'not detected'} · ${b.moonraker?'Moonraker OK · Klipper '+(b.klippy_state||'unknown')+' · Print '+(b.print||'unknown'):b.available?'Moonraker unavailable':'not detected'}`;
 }catch(e){$('printer').textContent=e.message}
 }
 let trig=[],trigEvents=[];
