@@ -10,7 +10,7 @@ COPIED="$("$PYTHON" -I "$PLUGIN_DIR/app/import_settings.py" "$DATA" || true)"
 if [ -n "$COPIED" ]; then ( echo "$COPIED" > /dev/tty ) 2>/dev/null || echo "$COPIED"; fi
 # one Power Manager is enough: stop if the SBC has its own
 sh "$PLUGIN_DIR/scripts/oc-side.sh" only oc-tunneled-power-manager "Power Manager" 8890 "${1:-}"
-# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+# Other side (SoC / SBC), API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
 OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
 OC_PEER_KEEP=1 sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc "${1:-}" || true
 if [ "${1:-}" != --update ]; then
@@ -37,7 +37,7 @@ fi
 if [ -f "$PLUGIN_DIR/scripts/oc_navi.py" ]; then
   "$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" add "Power Manager" 8890 "/" "M12,2A10,10 0 1,0 12,22A10,10 0 0,0 12,2M13,3.1V11H19.9A8,8 0 1,1 13,3.1Z" 92 || echo "WARNING: menu registration skipped"
 fi
-echo "OpenCreator Power Manager installed. Open http://opencreatorsoc.local:8890/"
+echo "OpenCreator Power Manager installed. Open http://$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1):8890/"
 # An update keeps the old service running: stop it, the supervisor starts the new one.
 pkill -f "app/power_manager.py" 2>/dev/null || true
 pkill -f "scripts/oc-power-manager" 2>/dev/null || true

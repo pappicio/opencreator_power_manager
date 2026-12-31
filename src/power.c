@@ -31,8 +31,9 @@
 #include "happyscreen.h"
 #include "json.h"
 #include "util.h"
+#include "oc_peer.h"
 
-#define VERSION "1.6.0"
+#define VERSION "1.7.0"
 
 static char ROOT[512], DATA[600], CFG_FILE[700], STATE_FILE[700], TRIG_FILE[700], MODE_MARKER[600], API_CONFIG[600],
     PY[300], OC_DIR[400], HELPER[700], LOG_FILE[600], ENV_MR[300];
@@ -399,6 +400,7 @@ static int resolve_cached(const char *host, char *ip, size_t sz, int *v6)
 
 static void remote_host(char *out, size_t sz)
 {
+    if (oc_peer_linked(out, sz) == 0) return;
     char *t = read_file(API_CONFIG, NULL, 1 << 20);
     Json *j = t ? json_parse(t, strlen(t), NULL, 0) : NULL;
     out[0] = '\0';
