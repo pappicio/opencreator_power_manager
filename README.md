@@ -2,8 +2,12 @@
 
 A standalone OpenCreator plugin that switches and automates **any number of power devices** (smart plugs, relays, strips, hosts) from one web page, with safe automatic OFF after printing, **triggers** (macro called / printer event → action on a device) and per-device energy and cost tracking.
 
-> **Disclaimer:** use this plugin at your own risk. The author takes no responsibility for any damage to the printer,
-> to prints, to property or to people caused by using it.
+> **Disclaimer**
+>
+> This plugin is provided "as is", without warranty of any kind, express or implied. Whoever installs or uses it does so entirely at
+> their own risk and under their own full responsibility. To the maximum extent permitted by law, the author accepts no
+> liability of any kind for any damage, loss or injury, direct or indirect, to the printer, to prints, to property, to data or
+> to people, arising from installing it, using it or not being able to use it. By installing it you accept these terms.
 
 **It adds nothing to Moonraker**: no `[power]` sections, no `moonraker.conf` edits, no "Power" entry in the Mainsail top bar. It talks to Moonraker only through its HTTP API. The only integration is the OpenCreator entry in the left Mainsail menu.
 
